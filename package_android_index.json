@@ -24,6 +24,19 @@
           ]
         },
         {
+          "name": "clangd",
+          "version": "23.1.8",
+          "systems": [
+            {
+              "host": "aarch64-linux-android",
+              "url": "https://github.com/mcu4droid/android-embedded-tools/releases/download/clangd-23.1.8/clangd-23.1.8-aarch64-linux-android.tar.gz",
+              "archiveFileName": "clangd-23.1.8-aarch64-linux-android.tar.gz",
+              "checksum": "SHA-256:cc558f89ea7f62d10dbab32ddcfbc26454a1fcf858e42513f5b4663ec2a2a9f1",
+              "size": "18297158"
+            }
+          ]
+        },
+        {
           "name": "espflash",
           "version": "4.7.0",
           "systems": [
