@@ -1,0 +1,164 @@
+name: avrdude (Android aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      avrdude_ref:
+        description: Branch, tag or SHA (empty = default branch)
+        required: false
+      rebuild:
+        description: Rebuild even if this version is already released
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  TARGET: aarch64-linux-android
+  API: "24"
+  SIZE_CFLAGS: "-Os -ffunction-sections -fdata-sections"
+
+jobs:
+  avrdude:
+    runs-on: ubuntu-24.04
+    outputs:
+      built: ${{ steps.existing.outputs.found != 'true' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: avrdudes/avrdude
+          ref: ${{ inputs.avrdude_ref }}
+          fetch-depth: 0
+
+      - name: Read version
+        run: |
+          V=$(sed -n 's/^project(avrdude VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          test -n "$V"
+          echo "ASSET=avrdude-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Fetch shared actions
+        uses: actions/checkout@v6
+        with:
+          path: .ci
+          sparse-checkout: .github/actions
+
+      - name: Look for existing build
+        id: existing
+        uses: ./.ci/.github/actions/check-release
+        with:
+          rebuild: ${{ inputs.rebuild }}
+
+      - name: Install host tools
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config flex bison cmake
+
+      - name: Set up cross toolchain
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          PREFIX="$RUNNER_TEMP/prefix"
+          {
+            echo "NDK=$NDK"
+            echo "PREFIX=$PREFIX"
+            echo "CC=$BIN/$TARGET$API-clang"
+            echo "AR=$BIN/llvm-ar"
+            echo "RANLIB=$BIN/llvm-ranlib"
+            echo "STRIP=$BIN/llvm-strip"
+            echo "CFLAGS=$SIZE_CFLAGS -fPIC"
+            echo "PKG_CONFIG_LIBDIR=$PREFIX/lib/pkgconfig"
+          } >> "$GITHUB_ENV"
+
+      - name: Build libusb and libusb-compat
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          git clone --depth 1 -b v1.0.29 https://github.com/libusb/libusb
+          cd libusb
+          ./bootstrap.sh
+          ./configure --host="$TARGET" --prefix="$PREFIX" \
+            --disable-shared --enable-static --disable-udev
+          make -j"$(nproc)" install
+
+          cd "$RUNNER_TEMP"
+          git clone --depth 1 -b v0.1.8 https://github.com/libusb/libusb-compat-0.1
+          cd libusb-compat-0.1
+          ./bootstrap.sh
+          LIBS="-llog" ./configure --host="$TARGET" --prefix="$PREFIX" \
+            --disable-shared --enable-static --disable-examples-build
+          make -j"$(nproc)" install
+
+      - name: Build hidapi, libelf and libftdi1
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          COMMON=(
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake"
+            -DANDROID_ABI=arm64-v8a
+            -DANDROID_PLATFORM="android-$API"
+            -DCMAKE_BUILD_TYPE=MinSizeRel
+            -DCMAKE_C_FLAGS="$SIZE_CFLAGS"
+            -DCMAKE_INSTALL_PREFIX="$PREFIX"
+            -DCMAKE_FIND_ROOT_PATH="$PREFIX"
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            -DBUILD_SHARED_LIBS=OFF
+          )
+
+          git clone --depth 1 -b hidapi-0.15.0 https://github.com/libusb/hidapi
+          cmake -S hidapi -B b-hid "${COMMON[@]}" -DHIDAPI_WITH_LIBUSB=ON
+          cmake --build b-hid -j --target install
+
+          git clone https://github.com/avrdudes/libelf
+          git -C libelf checkout e5a39bf19bd6598c42e09172be5a78ceec2a065c
+          cmake -S libelf -B b-elf "${COMMON[@]}"
+          cmake --build b-elf -j
+          # The fork has no install rules and names its output liblibelf.a
+          mkdir -p "$PREFIX/include" "$PREFIX/lib"
+          cp -r libelf/include/. "$PREFIX/include/"
+          cp b-elf/liblibelf.a "$PREFIX/lib/libelf.a"
+
+          curl -fsSL https://www.intra2net.com/en/developer/libftdi/download/libftdi1-1.5.tar.bz2 | tar -xj
+          cmake -S libftdi1-1.5 -B b-ftdi "${COMMON[@]}" \
+            -DSTATICLIBS=ON -DEXAMPLES=OFF -DFTDI_EEPROM=OFF \
+            -DPYTHON_BINDINGS=OFF -DFTDIPP=OFF -DDOCUMENTATION=OFF \
+            -DBUILD_TESTS=OFF -DCMAKE_C_STANDARD_LIBRARIES=-llog
+          cmake --build b-ftdi -j --target install
+          # Keep only the static library so avrdude does not link the .so
+          rm -f "$PREFIX"/lib/libftdi1.so*
+
+      - name: Build avrdude
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM="android-$API" \
+            -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DCMAKE_INSTALL_PREFIX="$PWD/dist/avrdude" \
+            -DCMAKE_FIND_ROOT_PATH="$PREFIX" \
+            -DCMAKE_C_FLAGS="$SIZE_CFLAGS -I$PREFIX/include" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections" \
+            -DCMAKE_REQUIRED_INCLUDES="$PREFIX/include" \
+            -DCMAKE_C_STANDARD_LIBRARIES="$PREFIX/lib/libusb.a $PREFIX/lib/libusb-1.0.a -llog" \
+            -DFORCE_DISABLE_PYTHON_SUPPORT=ON
+          cmake --build build -j --target install
+          "$STRIP" dist/avrdude/bin/avrdude
+          tar -czf "dist/$ASSET" -C dist avrdude
+
+      - uses: actions/upload-artifact@v4
+        if: steps.existing.outputs.found != 'true'
+        with:
+          name: avrdude
+          path: dist/*.tar.gz
+
+  release:
+    needs: avrdude
+    if: needs.avrdude.outputs.built == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/_release.yml
+    with:
+      artifact: avrdude

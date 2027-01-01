@@ -1,0 +1,33 @@
+name: Check release
+description: Sets found=true if $ASSET is already released
+
+inputs:
+  rebuild:
+    description: Set to true to ignore an existing release
+    required: true
+
+outputs:
+  found:
+    description: Whether the asset already exists
+    value: ${{ steps.check.outputs.found }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REBUILD: ${{ inputs.rebuild }}
+      run: |
+        mkdir -p dist
+        found=false
+        if [ "$REBUILD" != "true" ]; then
+          NAMES=$(gh release view "${ASSET%-$TARGET.tar.gz}" --repo "$GITHUB_REPOSITORY" \
+            --json assets -q '.assets[].name' || true)
+          if grep -Fxq "$ASSET" <<< "$NAMES"; then
+            found=true
+            echo "$ASSET already released, skipping"
+          fi
+        fi
+        echo "found=$found" >> "$GITHUB_OUTPUT"

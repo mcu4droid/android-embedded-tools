@@ -1,0 +1,88 @@
+name: espflash (Android aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      espflash_ref:
+        description: Branch, tag or SHA (empty = default branch)
+        required: false
+      rebuild:
+        description: Rebuild even if this version is already released
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  TARGET: aarch64-linux-android
+  API: "24"
+
+jobs:
+  espflash:
+    runs-on: ubuntu-24.04
+    outputs:
+      built: ${{ steps.existing.outputs.found != 'true' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: gudiri1/espflash
+          ref: ${{ inputs.espflash_ref }}
+
+      - name: Read version
+        run: |
+          V=$(sed -n 's/^version *= *"\(.*\)"/\1/p' espflash/Cargo.toml | head -1)
+          test -n "$V"
+          echo "ASSET=espflash-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Fetch shared actions
+        uses: actions/checkout@v6
+        with:
+          path: .ci
+          sparse-checkout: .github/actions
+
+      - name: Look for existing build
+        id: existing
+        uses: ./.ci/.github/actions/check-release
+        with:
+          rebuild: ${{ inputs.rebuild }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.existing.outputs.found != 'true'
+        with:
+          targets: aarch64-linux-android
+
+      - name: Build
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          BIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/$TARGET$API-clang"
+          export CC_aarch64_linux_android="$BIN/$TARGET$API-clang"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          # "cli" without "update-check": no self-update lookup or TLS stack
+          export CARGO_PROFILE_RELEASE_OPT_LEVEL=z
+          export CARGO_PROFILE_RELEASE_LTO=fat
+          export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+          export CARGO_PROFILE_RELEASE_PANIC=abort
+          export CARGO_PROFILE_RELEASE_STRIP=symbols
+          cargo build --release --locked --target "$TARGET" \
+            -p espflash --no-default-features --features cli
+          # Arduino tool archives need a single top-level folder
+          mkdir -p pkg/espflash
+          cp "target/$TARGET/release/espflash" pkg/espflash/
+          tar -czf "dist/$ASSET" -C pkg espflash
+
+      - uses: actions/upload-artifact@v4
+        if: steps.existing.outputs.found != 'true'
+        with:
+          name: espflash
+          path: dist/*.tar.gz
+
+  release:
+    needs: espflash
+    if: needs.espflash.outputs.built == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/_release.yml
+    with:
+      artifact: espflash

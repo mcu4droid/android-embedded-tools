@@ -1,0 +1,115 @@
+name: clangd (Android aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      clangd_ref:
+        description: llvm-project branch, tag or SHA (empty = latest release)
+        required: false
+      rebuild:
+        description: Rebuild even if this version is already released
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  TARGET: aarch64-linux-android
+  API: "24"
+
+jobs:
+  clangd:
+    runs-on: ubuntu-24.04
+    outputs:
+      built: ${{ steps.existing.outputs.found != 'true' }}
+    steps:
+      - name: Pick LLVM ref
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.clangd_ref }}
+        run: |
+          REF="${INPUT_REF:-$(gh release view --repo llvm/llvm-project --json tagName -q .tagName)}"
+          test -n "$REF"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        with:
+          repository: llvm/llvm-project
+          ref: ${{ steps.ref.outputs.ref }}
+
+      - name: Read version
+        run: |
+          part() { sed -n "s/^ *set(LLVM_VERSION_$1 \([0-9]*\)).*/\1/p" cmake/Modules/LLVMVersion.cmake; }
+          V="$(part MAJOR).$(part MINOR).$(part PATCH)"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "ASSET=clangd-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Fetch shared actions
+        uses: actions/checkout@v6
+        with:
+          path: .ci
+          sparse-checkout: .github/actions
+
+      - name: Look for existing build
+        id: existing
+        uses: ./.ci/.github/actions/check-release
+        with:
+          rebuild: ${{ inputs.rebuild }}
+
+      - name: Build host table generators
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          cmake -S llvm -B "$RUNNER_TEMP/host" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" \
+            -DLLVM_TARGETS_TO_BUILD=AArch64
+          cmake --build "$RUNNER_TEMP/host" --target \
+            llvm-tblgen clang-tblgen clang-tidy-confusable-chars-gen
+
+      - name: Build clangd
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          cmake -S llvm -B "$RUNNER_TEMP/android" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM="android-$API" \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DCMAKE_INSTALL_PREFIX="$PWD/dist/clangd" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections" \
+            -DLLVM_NATIVE_TOOL_DIR="$RUNNER_TEMP/host/bin" \
+            -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" \
+            -DLLVM_TARGETS_TO_BUILD=AArch64 \
+            -DLLVM_HOST_TRIPLE="$TARGET" \
+            -DLLVM_DEFAULT_TARGET_TRIPLE="$TARGET$API" \
+            -DLLVM_ENABLE_ZLIB=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF \
+            -DLLVM_ENABLE_LIBEDIT=OFF \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+            -DCLANG_PLUGIN_SUPPORT=OFF \
+            -DLLVM_PARALLEL_LINK_JOBS=2
+          # The resource headers (stddef.h etc.) must ship with clangd
+          cmake --build "$RUNNER_TEMP/android" --target \
+            install-clangd-stripped install-clang-resource-headers
+          tar -czf "dist/$ASSET" -C dist clangd
+
+      - uses: actions/upload-artifact@v4
+        if: steps.existing.outputs.found != 'true'
+        with:
+          name: clangd
+          path: dist/*.tar.gz
+
+  release:
+    needs: clangd
+    if: needs.clangd.outputs.built == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/_release.yml
+    with:
+      artifact: clangd
