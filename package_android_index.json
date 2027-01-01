@@ -22,6 +22,19 @@
               "size": "10389561"
             }
           ]
+        },
+        {
+          "name": "espflash",
+          "version": "4.7.0",
+          "systems": [
+            {
+              "host": "aarch64-linux-android",
+              "url": "https://github.com/mcu4droid/android-embedded-tools/releases/download/espflash-4.7.0/espflash-4.7.0-aarch64-linux-android.tar.gz",
+              "archiveFileName": "espflash-4.7.0-aarch64-linux-android.tar.gz",
+              "checksum": "SHA-256:bd5e206fb713761566ce5eba4f102927982f665ecbbca1e31ed1a72a18490552",
+              "size": "6045998"
+            }
+          ]
         }
       ]
     }
