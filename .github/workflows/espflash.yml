@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: gudiri1/espflash
+          repository: esp-rs/espflash
           ref: ${{ inputs.espflash_ref }}
 
       - name: Read version

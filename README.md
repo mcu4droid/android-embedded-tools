@@ -6,7 +6,7 @@ Prebuilt microcontroller development tools for Android (arm64, API 24+).
 
 | Tool | Purpose | Upstream |
 |---|---|---|
-| espflash | Flash Espressif chips | [gudiri1/espflash](https://github.com/gudiri1/espflash) |
+| espflash | Flash Espressif chips | [esp-rs/espflash](https://github.com/esp-rs/espflash) |
 | avrdude | Program AVR microcontrollers | [avrdudes/avrdude](https://github.com/avrdudes/avrdude) |
 | clangd | C/C++ language server | [llvm/llvm-project](https://github.com/llvm/llvm-project) |
 
