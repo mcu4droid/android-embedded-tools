@@ -1,0 +1,29 @@
+{
+  "packages": [
+    {
+      "name": "android",
+      "maintainer": "mcu4droid",
+      "websiteURL": "https://github.com/mcu4droid/android-embedded-tools",
+      "email": "",
+      "help": {
+        "online": "https://github.com/mcu4droid/android-embedded-tools/issues"
+      },
+      "platforms": [],
+      "tools": [
+        {
+          "name": "avrdude",
+          "version": "8.3",
+          "systems": [
+            {
+              "host": "aarch64-linux-android",
+              "url": "https://github.com/mcu4droid/android-embedded-tools/releases/download/avrdude-8.3/avrdude-8.3-aarch64-linux-android.tar.gz",
+              "archiveFileName": "avrdude-8.3-aarch64-linux-android.tar.gz",
+              "checksum": "SHA-256:4436ad1fe0f1c0ac7fd81c3347ae8c2b45eec722713c39a97def6bd70e4c2cfe",
+              "size": "10389561"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
