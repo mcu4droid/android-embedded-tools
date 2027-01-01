@@ -72,7 +72,9 @@ jobs:
                       "size": str(a["size"]),
                   }],
               })
-          tools.sort(key=lambda t: (t["name"], [int(x) for x in t["version"].split(".") if x]))
+          # By name, newest version first
+          tools.sort(key=lambda t: [int(n) for n in re.findall(r"\d+", t["version"])], reverse=True)
+          tools.sort(key=lambda t: t["name"])
           package = {
               "name": "android",
               "maintainer": owner,
